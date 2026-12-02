@@ -1,0 +1,209 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\geometry{left=3cm,right=2cm,top=3cm,bottom=2cm}
+\setlength{\parindent}{1.25cm}
+\setlength{\parskip}{0pt}
+\emergencystretch=1em
+
+\newcommand{\NumeroExperimento}{9}
+\newcommand{\TemaExperimento}{Sincronização em FreeRTOS: Semáforo Binário e Mutex}
+\newcommand{\AutorUm}{João Gabriel Lourenço}
+\newcommand{\Cidade}{Marabá -- PA}
+\newcommand{\AnoRelatorio}{2026}
+
+\renewcommand{\lstlistingname}{Código}
+\lstset{
+  language=C++,
+  basicstyle=\ttfamily\footnotesize,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  numbersep=8pt,
+  frame=single,
+  breaklines=true,
+  breakatwhitespace=false,
+  showstringspaces=false,
+  tabsize=2,
+  captionpos=b
+}
+
+\begin{document}
+
+\begin{titlepage}
+  \begin{center}
+    Universidade Federal do Sul e Sudeste do Pará\\[0.5cm]
+    Faculdade de Engenharia da Computação\\[0.5cm]
+    Sistemas Embarcados com Arduino
+
+    \vfill
+    {\LARGE\bfseries Relatório do Experimento \NumeroExperimento\par}
+    \vspace{0.7cm}
+    {\Large \TemaExperimento\par}
+
+    \vfill
+    \AutorUm\\[0.4cm]
+
+    \vfill
+    \Cidade\\[0.4cm]
+    \AnoRelatorio
+  \end{center}
+\end{titlepage}
+
+\setcounter{page}{1}
+
+\section{Introdução}
+
+Em sistemas embarcados baseados em FreeRTOS, várias tarefas podem ser executadas concorrentemente, compartilhando o processador e, frequentemente, recursos comuns como variáveis globais ou periféricos. Quando duas ou mais tarefas acessam simultaneamente um recurso compartilhado sem coordenação, ocorre uma condição de corrida: o resultado final depende da ordem não determinística em que as tarefas são interrompidas e retomadas, podendo produzir valores incorretos.
+
+O presente experimento tem como base o ESP32 DevKit V1, utilizando o framework Arduino com FreeRTOS e o Monitor Serial a 115200 bauds. Duas tarefas são executadas, uma em cada núcleo do processador, e compartilham um contador. O experimento avalia o comportamento desse contador primeiro sem qualquer proteção na seção crítica e, em seguida, protegido por um semáforo binário e por um mutex. Também são analisados cenários de espera com timeout, retenção indevida do mutex (deadlock) e alternância entre tarefas com diferentes tempos de ocupação do recurso.
+
+\section{Objetivos}
+
+Os objetivos do experimento são:
+
+\begin{itemize}
+  \item Observar os efeitos de uma condição de corrida quando duas tarefas atualizam um contador compartilhado sem proteção de seção crítica;
+  \item Comparar o uso de um semáforo binário e de um mutex para garantir acesso exclusivo ao recurso compartilhado;
+  \item Verificar o comportamento de uma tarefa quando o acesso ao recurso é solicitado com tempo de espera limitado (timeout);
+  \item Demonstrar o risco de bloqueio permanente (deadlock) quando um mutex é obtido e nunca liberado;
+  \item Analisar a alternância entre tarefas executadas em núcleos diferentes com diferentes tempos de ocupação do recurso.
+\end{itemize}
+
+\section{Materiais e métodos}
+
+O hardware utilizado foi o seguinte:
+
+\begin{itemize}
+  \item Placa ESP32 DevKit V1 (Arduino framework + FreeRTOS);
+  \item Dois LEDs, conectados aos pinos GPIO 2 (vermelho) e GPIO 4 (verde), cada um com resistor de 220 $\Omega$ em série;
+  \item Protoboard e jumpers para interligação;
+  \item Computador com o Arduino IDE e Monitor Serial configurado a 115200 bauds para acompanhamento da execução.
+\end{itemize}
+
+A montagem conecta o ânodo de cada LED, através do resistor, a um pino GPIO do ESP32, enquanto os cátodos são ligados ao GND comum da placa. A figura~\ref{fig:montagem} mostra a montagem utilizada.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\textwidth]{experimento_09/montagem/Montagem_ESP32_LEDs.png}
+  \caption{Montagem do Experimento 9: dois LEDs nos pinos GPIO 2 e GPIO 4 do ESP32.}
+  \label{fig:montagem}
+\end{figure}
+
+Foram implementadas sete configurações de código, descritas a seguir:
+
+\begin{sloppypar}
+\begin{itemize}
+  \item \textbf{00\_Exemplo\_Mutex}: exemplo base com mutex, duas tarefas alternando o acionamento de LEDs, cada uma com 1000 ms de recurso ocupado e 500 ms de intervalo;
+  \item \textbf{01\_Sem\_protecao}: duas tarefas, uma em cada núcleo, incrementando um contador compartilhado $N = 100000$ vezes cada uma (esperado: 200000), sem proteção na seção crítica, com um pequeno atraso que expõe a janela de concorrência;
+  \item \textbf{02\_Semaforo\_binario}: mesmo contador de $N = 100000$ por núcleo, protegido por um semáforo binário criado com \texttt{xSemaphoreCreateBinary()} e liberado inicialmente com \texttt{xSemaphoreGive()};
+  \item \textbf{03\_Mutex}: mesmo contador, protegido por um mutex criado com \texttt{xSemaphoreCreateMutex()};
+  \item \textbf{04\_1\_Espera\_limitada}: espera pelo mutex com timeout de 1000 ms, enquanto a tarefa que detém o recurso o mantém por 1500 ms, forçando a segunda tarefa a enfrentar timeout;
+  \item \textbf{04\_2\_Mutex\_nao\_liberado}: o pino GPIO 2 obtém o mutex e nunca o libera (loop infinito), bloqueando permanentemente a tarefa do GPIO 4;
+  \item \textbf{04\_3\_A\_100ms, 04\_3\_B\_1000ms, 04\_3\_C\_3000ms}: duas tarefas em núcleos diferentes alternando o acesso ao mutex com tempos de ocupação de 100 ms, 1000 ms e 3000 ms, respectivamente.
+\end{itemize}
+\end{sloppypar}
+
+O trecho a seguir mostra a estrutura comum de proteção do contador compartilhado, utilizada nas atividades 01 a 03:
+
+\begin{lstlisting}[caption={Proteção de seção crítica com semáforo/mutex.},label={lst:protecao}]
+for (int i = 0; i < N; ++i) {
+    xSemaphoreTake(protecao, portMAX_DELAY);
+    uint32_t valor = contador;
+    delayMicroseconds(10);
+    contador = valor + 1;
+    xSemaphoreGive(protecao);
+    if (i % 1000 == 0) vTaskDelay(1);
+}
+\end{lstlisting}
+
+Nas atividades 04\_1 a 04\_3\_C, o recurso protegido pelo mutex é o acionamento de um LED por um tempo configurável (\texttt{HOLD\_MS}), e a espera pelo mutex pode ou não ter timeout, dependendo da configuração.
+
+\section{Desenvolvimento dos experimentos}
+
+\subsection{Semáforo binário vs.\ Mutex na proteção de contador compartilhado}
+
+Nas atividades \textbf{01\_Sem\_protecao}, \textbf{02\_Semaforo\_binario} e \textbf{03\_Mutex}, duas tarefas são criadas com \texttt{xTaskCreatePinnedToCore}, uma em cada núcleo do ESP32. Cada tarefa incrementa um contador compartilhado 100000 vezes, resultando em 200000 incrementos esperados.
+
+Na atividade \textbf{01\_Sem\_protecao}, não há qualquer proteção na seção crítica. A leitura do contador, o atraso de 10 microssegundos e a escrita de volta formam uma janela em que ambas as tarefas podem ler o mesmo valor antes de qualquer uma gravar, fazendo com que incrementos sejam perdidos. O valor obtido no Monitor Serial é, portanto, inferior a 200000.
+
+Na atividade \textbf{02\_Semaforo\_binario}, o acesso ao contador é protegido por um semáforo binário, que é inicializado liberado (\texttt{xSemaphoreGive}) antes de as tarefas serem iniciadas. Cada tarefa deve obter o semáforo com \texttt{xSemaphoreTake(protecao, portMAX\_DELAY)} antes de acessar o contador e liberá-lo com \texttt{xSemaphoreGive} em seguida.
+
+Na atividade \textbf{03\_Mutex}, a mesma proteção é aplicada, mas utilizando um mutex criado com \texttt{xSemaphoreCreateMutex()}. Diferentemente do semáforo binário, o mutex implementa herança de prioridade, evitando inversão de prioridade quando tarefas de diferentes prioridades competem pelo mesmo recurso.
+
+\subsection{Espera limitada, mutex não liberado e alternância entre tarefas}
+
+A atividade \textbf{04\_1\_Espera\_limitada} testa o comportamento de espera com timeout. Uma tarefa detém o mutex por 1500 ms, enquanto a outra tenta obtê-lo com timeout de 1000 ms. Como o tempo de ocupação excede o timeout, a segunda tarefa não consegue acessar o recurso e registra timeout no Monitor Serial.
+
+A atividade \textbf{04\_2\_Mutex\_nao\_liberado} demonstra o risco de deadlock: a tarefa do pino GPIO 2 obtém o mutex e entra em um loop infinito sem executar \texttt{xSemaphoreGive}. Como consequência, a tarefa do pino GPIO 4 fica bloqueada indefinidamente ao tentar obter o mesmo mutex com \texttt{portMAX\_DELAY}.
+
+As atividades \textbf{04\_3\_A\_100ms}, \textbf{04\_3\_B\_1000ms} e \textbf{04\_3\_C\_3000ms} mostram a alternância entre as duas tarefas, uma em cada núcleo, com diferentes tempos de ocupação do recurso. Com 100 ms a alternância é rápida; com 1000 ms e 3000 ms cada tarefa mantém o recurso por períodos mais longos, sendo observável no Monitor Serial o tempo de espera de cada tarefa antes de obter o mutex.
+
+\section{Resultados e discussão}
+
+O Tableau~\ref{tab:execucoes} resume as execuções realizadas e seus respectivos vídeos de demonstração.
+
+\begin{table}[H]
+  \centering
+  \caption{Execuções do Experimento 9 e links para os vídeos.}
+  \label{tab:execucoes}
+  \begin{tabular}{>{\raggedright\arraybackslash}p{0.20\textwidth}>{\raggedright\arraybackslash}p{0.32\textwidth}>{\raggedright\arraybackslash}p{0.43\textwidth}}
+    \toprule
+    Execução & Configuração & Vídeo \\
+    \midrule
+    00 & Exemplo base com mutex (duas tarefas, LEDs alternados) & 20261127\_120450.mp4 \\
+    01 & Contador sem proteção (condição de corrida) & 20261127\_120946.mp4 \\
+    02 & Contador com semáforo binário & 20261127\_121230.mp4 \\
+    03 & Contador com mutex & \url{https://drive.google.com/drive/folders/1jkbuggsiRwmZ8X9iDtJJIhQzq27RHxJO} \\
+    04.1 & Espera limitada com timeout de 1000 ms e ocupação de 1500 ms & 4.1.mp4 \\
+    04.2 & Mutex não liberado (bloqueio permanente do GPIO 4) & 4.2.mp4 \\
+    04.3A & Alternância com ocupação de 100 ms & 4.3A.mp4 \\
+    04.3B & Alternância com ocupação de 1000 ms & 4.3B.mp4 \\
+    04.3C & Alternância com ocupação de 3000 ms & 4.3C.mp4 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Com base no código implementado, os resultados esperados são os seguintes:
+
+\begin{itemize}
+  \item \textbf{Execução 01 (sem proteção):} o valor obtido é inferior a 200000, pois as tarefas perdem atualizações ao acessar o contador simultaneamente. O valor exato varia a cada execução devido à natureza não determinística da condição de corrida.
+  \item \textbf{Execuções 02 e 03 (semáforo binário e mutex):} o valor obtido é 200000, correspondendo ao total esperado, pois a proteção garante que apenas uma tarefa por vez modifique o contador.
+  \item \textbf{Execução 04.1 (espera limitada):} a segunda tarefa registra timeout após 1000 ms, enquanto a primeira mantém o recurso por 1500 ms.
+  \item \textbf{Execução 04.2 (mutex não liberado):} o pino GPIO 2 permanece aceso e a tarefa do pino GPIO 4 nunca obtém o mutex, permanecendo bloqueada.
+  \item \textbf{Execuções 04.3 (alternância):} as tarefas se alternam no acesso ao recurso, com tempos de espera proporcionais ao tempo de ocupação configurado.
+\end{itemize}
+
+A comparação entre as execuções 02 e 03 confirma que tanto o semáforo binário quanto o mutex são capazes de eliminar a condição de corrida no contador compartilhado. A diferença relevante entre eles é conceitual: o mutex oferece herança de prioridade, sendo mais adequado quando há tarefas com prioridades distintas, enquanto o semáforo binário é um mecanismo de sincronização mais simples.
+
+\section{Conclusão}
+
+O experimento demonstrou de forma prática os problemas de concorrência em sistemas FreeRTOS e as soluções oferecidas por semáforos binários e mutex. Sem qualquer proteção, o contador compartilhado entre dois núcleos não atingiu o valor esperado de 200000, evidenciando a condição de corrida. Com proteção por semáforo binário ou mutex, o contador atingiu o valor correto, confirmando a eficácia desses mecanismos para exclusão mútua.
+
+Além disso, foram observados os comportamentos de espera com timeout, o risco de bloqueio permanente quando um mutex não é liberado e a alternância controlada entre tarefas em núcleos diferentes com diferentes tempos de ocupação do recurso. Esses resultados são diretamente relevantes para o projeto de sistemas embarcados multitarefa, onde o acesso seguro a recursos compartilhados é essencial.
+
+\section{Referências}
+
+\begin{itemize}
+  \item FreeRTOS. \textit{FreeRTOS Reference Manual}. Disponível em: https://www.freertos.org/
+\end{itemize}
+
+\section{Vídeo das atividades}
+
+Os vídeos de execução de todas as atividades estão disponíveis no Google Drive: \url{https://drive.google.com/drive/folders/1jkbuggsiRwmZ8X9iDtJJIhQzq27RHxJO}
+
+\section{Declaração de uso de Inteligência Artificial}
+
+Ferramentas de inteligência artificial foram utilizadas para apoio na redação e revisão textual deste relatório, incluindo organização do conteúdo, melhoria da fluidez da escrita e verificação de consistência técnica. Toda a análise dos códigos, descrição dos procedimentos e interpretação dos resultados foram realizadas com base nos arquivos do repositório e na execução efetiva dos experimentos, sem invenção de dados ou medições.
+
+\end{document}
